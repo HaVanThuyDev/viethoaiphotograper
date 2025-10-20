@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Việt Hoài Photographer | Dịch Vụ Chụp Ảnh & Quay Video Chuyên Nghiệp</title>
+    <!-- Thẻ meta quan trọng cho SEO cơ bản -->
+    <meta name="description" content="Việt Hoài Photographer cung cấp dịch vụ chụp ảnh và quay video hiện đại, chuyên nghiệp cho đám cưới, sự kiện, chân dung và thương mại. Đặt lịch ngay!">
+    <meta name="keywords" content="chụp ảnh, quay phim, studio, dịch vụ chụp ảnh, photographer, wedding, sự kiện, chân dung, Việt Hoài">
+    <!-- Tải Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap" rel="stylesheet">
+    <style>
+        /* Thiết lập font Inter mặc định */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-image: url('https://scontent.fhan14-5.fna.fbcdn.net/v/t39.30808-6/502618118_1773009050091159_7966306089304251701_n.jpg?_nc_cat=109&ccb=1-7&_nc_sid=cc71e4&_nc_ohc=5JJeQn0XbycQ7kNvwEYdX0y&_nc_oc=AdnIiCTTEKA5EeIincCOndlk4Fcmjibi2p3YRcQWzeYJyFyB6L1_iKg71NMo9gF1F3Q&_nc_zt=23&_nc_ht=scontent.fhan14-5.fna&_nc_gid=jpQIT2IJRG0Eao1Maj8bNQ&oh=00_Affy__VLNFgUSsLcj2pYLRL8l1oCbgMtOa9kJIjbuzF_yg&oe=68FC3C08');
+ /* Nền tối cao cấp */
+            color: #f3f4f6;
+        }
+        /* Custom scrollbar cho giao diện tối */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #1f2937;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #4b5563;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #6b7280;
+        }
+        /* Hiệu ứng trượt mượt mà */
+        html {
+            scroll-behavior: smooth;
+        }
+        /* Màu vàng kim làm điểm nhấn */
+        .text-accent-gold {
+            color: #e5b95d;
+        }
+        .bg-accent-gold {
+            background-color: #e5b95d;
+        }
+        .border-accent-gold {
+            border-color: #e5b95d;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Tải Firebase SDK -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Thiết lập chế độ debug cho Firestore
+        setLogLevel('Debug');
+
+        // Khai báo biến toàn cục
+        let db, auth;
+        let userId = 'unknown';
+
+        // Lấy thông tin cấu hình từ môi trường Canvas
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        /**
+         * Khởi tạo Firebase và thực hiện xác thực người dùng.
+         */
+        async function initializeFirebase() {
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                userId = auth.currentUser?.uid || crypto.randomUUID();
+                document.getElementById('user-id-display').textContent = userId;
+
+                console.log("Firebase đã khởi tạo và người dùng đã đăng nhập. User ID:", userId);
+
+            } catch (error) {
+                console.error("Lỗi khi khởi tạo Firebase hoặc đăng nhập:", error);
+                const statusElement = document.getElementById('firebase-status');
+                statusElement.textContent = 'Lỗi kết nối CSDL.';
+                statusElement.classList.remove('text-green-500');
+                statusElement.classList.add('text-red-500');
+            }
+        }
+
+        /**
+         * Xử lý việc gửi yêu cầu đặt lịch (booking) lên Firestore.
+         * @param {Event} e - Sự kiện submit form.
+         */
+        window.handleBookingSubmit = async function(e) {
+            e.preventDefault();
+
+            if (!db || !auth || !auth.currentUser) {
+                displayMessage('Hệ thống chưa sẵn sàng. Vui lòng thử lại sau.', 'error');
+                return;
+            }
+
+            const form = e.target;
+            const statusElement = document.getElementById('booking-status');
+            const submitButton = form.querySelector('button[type="submit"]');
+
+            // Hiển thị trạng thái tải
+            submitButton.disabled = true;
+            submitButton.textContent = 'Đang gửi...';
+
+            const bookingData = {
+                service: form.service.value,
+                clientName: form.clientName.value,
+                phoneNumber: form.phoneNumber.value,
+                email: form.email.value,
+                eventDate: form.eventDate.value,
+                message: form.message.value,
+                timestamp: new Date().toISOString(),
+                // Lưu vào collection private của user đang dùng app (thợ ảnh)
+                photographerId: userId,
+            };
+
+            try {
+                const docRef = await addDoc(collection(db, `artifacts/${appId}/users/${userId}/bookings`), bookingData);
+
+                // Hiển thị thông báo thành công
+                displayMessage('Đặt lịch thành công! Việt Hoài Photographer sẽ liên hệ bạn sớm nhất.', 'success');
+                form.reset();
+                console.log("Booking đã được lưu với ID: ", docRef.id);
+
+            } catch (e) {
+                console.error("Lỗi khi thêm document: ", e);
+                displayMessage('Lỗi khi gửi yêu cầu. Vui lòng kiểm tra kết nối.', 'error');
+            } finally {
+                // Khôi phục nút submit
+                submitButton.disabled = false;
+                submitButton.textContent = 'Gửi Yêu Cầu Đặt Lịch';
+            }
+        }
+
+        /**
+         * Hiển thị thông báo trạng thái.
+         * @param {string} message - Nội dung thông báo.
+         * @param {string} type - Loại thông báo ('success' hoặc 'error').
+         */
+        function displayMessage(message, type) {
+            const statusElement = document.getElementById('booking-status');
+            statusElement.textContent = message;
+            statusElement.classList.remove('hidden', 'text-green-500', 'text-red-500');
+
+            if (type === 'success') {
+                statusElement.classList.add('text-green-500');
+            } else if (type === 'error') {
+                statusElement.classList.add('text-red-500');
+            }
+
+            // Tự động ẩn sau 5 giây
+            setTimeout(() => {
+                statusElement.classList.add('hidden');
+            }, 5000);
+        }
+
+        // Khởi tạo Firebase khi DOM đã sẵn sàng
+        document.addEventListener('DOMContentLoaded', initializeFirebase);
+    </script>
+
+    <!-- Header & Navigation -->
+    <header id="home" class="sticky top-0 z-50 bg-black/80 backdrop-blur-md shadow-lg">
+        <nav class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex justify-between items-center">
+            <!-- Logo/Tên Shop -->
+            <h1 class="text-3xl font-extrabold text-white tracking-widest">
+                <span class="text-accent-gold">VIỆT HOÀI</span> PHOTOGRAPHER
+            </h1>
+
+            <!-- Menu Navigation (Desktop) -->
+            <div class="hidden md:flex space-x-8 text-lg font-medium">
+                <a href="#home" class="text-white hover:text-accent-gold transition duration-300">Trang Chủ</a>
+                <a href="#services" class="text-white hover:text-accent-gold transition duration-300">Dịch Vụ</a>
+                <a href="#portfolio" class="text-white hover:text-accent-gold transition duration-300">Portfolio</a>
+                <a href="#booking" class="text-white hover:text-accent-gold transition duration-300">Đặt Lịch</a>
+                <a href="#contact" class="text-white hover:text-accent-gold transition duration-300">Liên Hệ</a>
+            </div>
+
+            <!-- Mobile Menu Button (SVG Icon) -->
+            <button id="mobile-menu-button" class="md:hidden p-2 rounded-full text-white hover:bg-gray-800 transition duration-300">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"></path></svg>
+            </button>
+        </nav>
+
+        <!-- Mobile Menu (Ẩn ban đầu) -->
+        <div id="mobile-menu" class="hidden md:hidden bg-black/90 pb-4">
+            <a href="#home" class="block px-4 py-2 text-white hover:bg-gray-800 transition duration-300" onclick="document.getElementById('mobile-menu').classList.add('hidden')">Trang Chủ</a>
+            <a href="#services" class="block px-4 py-2 text-white hover:bg-gray-800 transition duration-300" onclick="document.getElementById('mobile-menu').classList.add('hidden')">Dịch Vụ</a>
+            <a href="#portfolio" class="block px-4 py-2 text-white hover:bg-gray-800 transition duration-300" onclick="document.getElementById('mobile-menu').classList.add('hidden')">Portfolio</a>
+            <a href="#booking" class="block px-4 py-2 text-white hover:bg-gray-800 transition duration-300" onclick="document.getElementById('mobile-menu').classList.add('hidden')">Đặt Lịch</a>
+            <a href="#contact" class="block px-4 py-2 text-white hover:bg-gray-800 transition duration-300" onclick="document.getElementById('mobile-menu').classList.add('hidden')">Liên Hệ</a>
+        </div>
+    </header>
+
+    <main>
+        <!-- Hero Section -->
+        <section class="relative h-screen flex items-center justify-center text-center overflow-hidden">
+            <!-- Placeholder Background Image (Gợi ý cho bạn: Thay bằng ảnh chất lượng cao) -->
+            <div class="absolute inset-0 bg-cover bg-center" style="background-image: url('https://placehold.co/1920x1080/1a1a1a/e5b95d?text=Khoảnh+Khắc+Vàng');">
+                <div class="absolute inset-0 bg-black opacity-60"></div>
+            </div>
+
+            <div class="relative z-10 p-6 max-w-4xl">
+                <p class="text-xl md:text-2xl text-accent-gold mb-4 font-light animate-fade-in-down">BẮT TRỌN CẢM XÚC</p>
+                <h2 class="text-5xl md:text-8xl font-black text-white leading-tight mb-6 tracking-tight animate-fade-in-up">
+                    NGHỆ THUẬT ÁNH SÁNG & GÓC NHÌN
+                </h2>
+                <a href="#booking" class="inline-block px-8 py-3 text-lg font-semibold rounded-full bg-accent-gold text-black shadow-2xl hover:bg-yellow-400 transition transform hover:scale-105 duration-300 ease-in-out">
+                    ĐẶT LỊCH CHỤP NGAY
+                </a>
+            </div>
+        </section>
+
+        <!-- Services Section -->
+        <section id="services" class="py-20 md:py-32 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <h2 class="text-5xl font-bold text-center mb-4 text-white">Dịch Vụ Của Chúng Tôi</h2>
+            <p class="text-xl text-center text-gray-400 mb-16 max-w-2xl mx-auto">Chuyên môn hóa trong từng khung hình, từ ảnh tĩnh đến video động.</p>
+
+            <div class="grid md:grid-cols-2 gap-10">
+
+                <!-- Photography Service -->
+                <div class="bg-gray-900 p-8 rounded-xl shadow-2xl border-t-4 border-accent-gold transition transform hover:shadow-accent-gold/30 hover:scale-[1.02] duration-500">
+                    <div class="text-accent-gold mb-4">
+                        <svg class="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                    </div>
+                    <h3 class="text-3xl font-bold mb-4 text-white">CHỤP ẢNH (PHOTOGRAPHY)</h3>
+                    <p class="text-gray-400 mb-6">Chúng tôi mang đến những bức ảnh có hồn, kể chuyện bằng ánh sáng và bố cục. Phù hợp cho nhiều mục đích khác nhau.</p>
+                    <ul class="space-y-3 text-gray-300 list-disc list-inside ml-4">
+                        <li><strong class="text-white">Wedding & Pre-wedding:</strong> Ghi lại câu chuyện tình yêu lãng mạn.</li>
+                        <li><strong class="text-white">Sự kiện & Hội nghị:</strong> Ảnh sắc nét, chuyên nghiệp cho truyền thông.</li>
+                        <li><strong class="text-white">Chân dung & Thời trang:</strong> Nổi bật cá tính và phong cách.</li>
+                        <li><strong class="text-white">Sản phẩm & Thương mại:</strong> Ảnh quảng cáo chất lượng cao.</li>
+                    </ul>
+                </div>
+
+                <!-- Videography Service -->
+                <div class="bg-gray-900 p-8 rounded-xl shadow-2xl border-t-4 border-accent-gold transition transform hover:shadow-accent-gold/30 hover:scale-[1.02] duration-500">
+                    <div class="text-accent-gold mb-4">
+                        <svg class="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                    </div>
+                    <h3 class="text-3xl font-bold mb-4 text-white">QUAY VIDEO (VIDEOGRAPHY)</h3>
+                    <p class="text-gray-400 mb-6">Sản xuất video chất lượng điện ảnh, truyền tải thông điệp một cách sống động và cuốn hút.</p>
+                    <ul class="space-y-3 text-gray-300 list-disc list-inside ml-4">
+                        <li><strong class="text-white">Phim cưới/Phim sự kiện:</strong> Kịch bản hóa những khoảnh khắc đáng nhớ.</li>
+                        <li><strong class="text-white">Video giới thiệu doanh nghiệp (TVC):</strong> Nâng tầm thương hiệu của bạn.</li>
+                        <li><strong class="text-white">Music Video & Phim ngắn:</strong> Sản xuất chuyên nghiệp từ A đến Z.</li>
+                        <li><strong class="text-white">Phóng sự tài liệu:</strong> Ghi lại câu chuyện chân thực, sâu sắc.</li>
+                    </ul>
+                </div>
+            </div>
+        </section>
+
+        <!-- Portfolio/Gallery Section -->
+        <section id="portfolio" class="py-20 md:py-32 bg-gray-900">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <h2 class="text-5xl font-bold text-center mb-4 text-white">Portfolio - Tác Phẩm Nổi Bật</h2>
+                <p class="text-xl text-center text-gray-400 mb-16 max-w-2xl mx-auto">Xem cách chúng tôi đã biến tầm nhìn thành hiện thực.</p>
+
+                <!-- Mock Image Grid (Tối ưu hóa hiển thị trên mobile) -->
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-4 rounded-lg overflow-hidden">
+                    <div class="relative group aspect-square">
+                        <img src="https://file.hstatic.net/200000054678/file/kinh-nghiem-chup-anh-cuoi-trong-studio-1_fdd65cab8f084f669456507cd26b240b.jpg" alt="Ảnh Cưới Lãng Mạn" class="w-full h-full object-cover rounded-lg transform group-hover:scale-105 transition duration-500">
+                        <div class="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition duration-500 rounded-lg">
+                            <span class="text-lg font-semibold text-accent-gold">Wedding</span>
+                        </div>
+                    </div>
+                    <div class="relative group aspect-square">
+                        <img src="https://scontent.fhan14-1.fna.fbcdn.net/v/t39.30808-6/519058966_1801105170614880_4305621020413002306_n.jpg?_nc_cat=105&ccb=1-7&_nc_sid=6ee11a&_nc_ohc=-Qmame2F-fwQ7kNvwGBls74&_nc_oc=AdkFBw3scC6stwUXrb121W22CrxWYvuIkRpvp4xiTzCI2UttdeiT3RK38HyibENE6sQ&_nc_zt=23&_nc_ht=scontent.fhan14-1.fna&_nc_gid=AW-9jQqulNyTDG6hxTGhVg&oh=00_AfeeNgjkVS0Ux5O1WrIEuV9wjCFLBTy7iUinK1EnJ5oANw&oe=68FC4C26" alt="Ảnh Chân Dung Nghệ Thuật" class="w-full h-full object-cover rounded-lg transform group-hover:scale-105 transition duration-500">
+                        <div class="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition duration-500 rounded-lg">
+                            <span class="text-lg font-semibold text-accent-gold">Chân Dung</span>
+                        </div>
+                    </div>
+                    <div class="relative group aspect-square">
+                        <img src="https://scontent.fhan14-1.fna.fbcdn.net/v/t39.30808-6/539921980_1837588930299837_5715654880240146613_n.jpg?_nc_cat=107&ccb=1-7&_nc_sid=833d8c&_nc_ohc=iz5caQJ2ZuUQ7kNvwE1fi5E&_nc_oc=AdnEokZzR2qDD8CRCHLnueieZL5p5o6O8JfXxkK6MWv0M4BSffhPf1DQQHxeP1LrEXA&_nc_zt=23&_nc_ht=scontent.fhan14-1.fna&_nc_gid=jiwv6E5ycL-9ZPVMKqmK6A&oh=00_Afc8LW6f2fjHUPxjCFWw5z5BwMW6nkQhb_c8sMJJ2wAZfA&oe=68FC4FE6" alt="Video Sự Kiện Công Ty" class="w-full h-full object-cover rounded-lg transform group-hover:scale-105 transition duration-500">
+                        <div class="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition duration-500 rounded-lg">
+                            <span class="text-lg font-semibold text-accent-gold">Sự Kiện</span>
+                        </div>
+                    </div>
+                    <div class="relative group aspect-square">
+                        <img src="https://scontent.fhan14-4.fna.fbcdn.net/v/t39.30808-6/523748683_1812274646164599_8719088903725796047_n.jpg?_nc_cat=102&ccb=1-7&_nc_sid=127cfc&_nc_ohc=92c6Qr9-G0MQ7kNvwEDcaC6&_nc_oc=AdkFkby655dfclpluu5gAOh1QQNbiiDuR2nby0LY8uUclOXaRDo_e5NBXOEaNg5T3E0&_nc_zt=23&_nc_ht=scontent.fhan14-4.fna&_nc_gid=-XV_obo-voaqvdLOIlQIWg&oh=00_Aff3PjuOLVfbtDcnDG0rj6g-0N5JdPora8pcaKaeubPxRw&oe=68FC1DDA" alt="Ảnh Sản Phẩm Cao Cấp" class="w-full h-full object-cover rounded-lg transform group-hover:scale-105 transition duration-500">
+                        <div class="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition duration-500 rounded-lg">
+                            <span class="text-lg font-semibold text-accent-gold">Thương Mại</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="text-center mt-12">
+                    <a href="#booking" class="inline-block px-6 py-3 text-lg font-medium rounded-full border-2 border-accent-gold text-white hover:bg-accent-gold hover:text-black transition duration-300">
+                        Xem Thêm & Báo Giá
+                    </a>
+                </div>
+            </div>
+        </section>
+
+        <!-- Booking/Contact Form Section -->
+        <section id="booking" class="py-20 md:py-32 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <h2 class="text-5xl font-bold text-center mb-4 text-white">ĐẶT LỊCH NGAY</h2>
+            <p class="text-xl text-center text-gray-400 mb-12 max-w-2xl mx-auto">Hãy điền thông tin chi tiết về dự án của bạn. Chúng tôi sẽ phản hồi trong vòng 24 giờ.</p>
+
+            <div class="max-w-3xl mx-auto bg-gray-900 p-8 md:p-12 rounded-xl shadow-2xl border-t-4 border-accent-gold">
+                <form onsubmit="handleBookingSubmit(event)">
+
+                    <!-- Thông báo trạng thái Firebase/User ID (cho mục đích debug/theo dõi) -->
+                    <div class="mb-6 text-sm text-gray-500">
+                        <p>ID Người dùng (Dùng để lưu trữ booking): <span id="user-id-display" class="font-mono text-gray-400">Đang tải...</span></p>
+                    </div>
+
+                    <!-- Trạng thái gửi form -->
+                    <div id="booking-status" class="hidden p-3 mb-4 rounded-lg font-medium text-center bg-gray-800"></div>
+
+                    <!-- Loại Dịch Vụ -->
+                    <div class="mb-6">
+                        <label for="service" class="block text-sm font-medium text-gray-300 mb-2">Dịch Vụ Quan Tâm <span class="text-red-500">*</span></label>
+                        <select id="service" name="service" required class="w-full p-3 rounded-lg bg-gray-800 border border-gray-700 focus:border-accent-gold focus:ring focus:ring-accent-gold/50 text-white transition duration-300">
+                            <option value="" disabled selected>Chọn một dịch vụ</option>
+                            <option value="wedding_photo">Chụp Ảnh Cưới/Pre-wedding</option>
+                            <option value="event_video">Quay Phim Sự Kiện/Hội Nghị</option>
+                            <option value="portrait_fashion">Chụp Ảnh Chân Dung/Thời Trang</option>
+                            <option value="commercial_product">Chụp/Quay Thương Mại/Sản Phẩm</option>
+                            <option value="other">Khác (Vui lòng ghi rõ ở ghi chú)</option>
+                        </select>
+                    </div>
+
+                    <!-- Tên và Số điện thoại -->
+                    <div class="grid md:grid-cols-2 gap-6 mb-6">
+                        <div>
+                            <label for="clientName" class="block text-sm font-medium text-gray-300 mb-2">Họ Tên Của Bạn <span class="text-red-500">*</span></label>
+                            <input type="text" id="clientName" name="clientName" required placeholder="Nguyễn Văn A" class="w-full p-3 rounded-lg bg-gray-800 border border-gray-700 focus:border-accent-gold focus:ring focus:ring-accent-gold/50 text-white transition duration-300">
+                        </div>
+                        <div>
+                            <label for="phoneNumber" class="block text-sm font-medium text-gray-300 mb-2">Số Điện Thoại <span class="text-red-500">*</span></label>
+                            <input type="tel" id="phoneNumber" name="phoneNumber" required pattern="[0-9]{10,12}" placeholder="0901234567" class="w-full p-3 rounded-lg bg-gray-800 border border-gray-700 focus:border-accent-gold focus:ring focus:ring-accent-gold/50 text-white transition duration-300">
+                        </div>
+                    </div>
+
+                    <!-- Email và Ngày sự kiện -->
+                    <div class="grid md:grid-cols-2 gap-6 mb-6">
+                        <div>
+                            <label for="email" class="block text-sm font-medium text-gray-300 mb-2">Email</label>
+                            <input type="email" id="email" name="email" placeholder="email@domain.com" class="w-full p-3 rounded-lg bg-gray-800 border border-gray-700 focus:border-accent-gold focus:ring focus:ring-accent-gold/50 text-white transition duration-300">
+                        </div>
+                        <div>
+                            <label for="eventDate" class="block text-sm font-medium text-gray-300 mb-2">Ngày Dự Kiến <span class="text-red-500">*</span></label>
+                            <input type="date" id="eventDate" name="eventDate" required class="w-full p-3 rounded-lg bg-gray-800 border border-gray-700 focus:border-accent-gold focus:ring focus:ring-accent-gold/50 text-white transition duration-300 appearance-none">
+                        </div>
+                    </div>
+
+                    <!-- Tin nhắn/Ghi chú -->
+                    <div class="mb-8">
+                        <label for="message" class="block text-sm font-medium text-gray-300 mb-2">Thông Tin Chi Tiết & Ghi Chú</label>
+                        <textarea id="message" name="message" rows="4" placeholder="Ví dụ: Địa điểm tổ chức, số lượng khách, phong cách mong muốn..." class="w-full p-3 rounded-lg bg-gray-800 border border-gray-700 focus:border-accent-gold focus:ring focus:ring-accent-gold/50 text-white transition duration-300"></textarea>
+                    </div>
+
+                    <!-- Nút Submit -->
+                    <button type="submit" class="w-full px-6 py-3 text-lg font-semibold rounded-lg bg-accent-gold text-black shadow-lg hover:bg-yellow-400 transition transform hover:scale-[1.01] duration-300 ease-in-out disabled:opacity-50">
+                        Gửi Yêu Cầu Đặt Lịch
+                    </button>
+                </form>
+            </div>
+        </section>
+
+        <!-- Call to Action / Quote Section -->
+        <section class="py-20 md:py-24 bg-black border-t border-b border-gray-800">
+            <div class="max-w-4xl mx-auto px-4 text-center">
+                <blockquote class="text-3xl md:text-4xl font-light italic text-gray-200">
+                    "Chúng tôi không chỉ chụp ảnh, chúng tôi lưu giữ khoảnh khắc và kiến tạo nên di sản hình ảnh của bạn."
+                </blockquote>
+                <cite class="block mt-6 text-xl font-medium text-accent-gold">
+                    — Việt Hoài Photographer
+                </cite>
+            </div>
+        </section>
+    </main>
+
+    <!-- Footer -->
+    <footer id="contact" class="bg-gray-900 py-12 md:py-16 border-t border-gray-800">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 md:grid-cols-3 gap-8 text-center md:text-left">
+
+            <!-- Cột 1: Thông tin Liên hệ -->
+            <div>
+                <h4 class="text-2xl font-bold text-accent-gold mb-4">Liên Hệ Với Chúng Tôi</h4>
+                <p class="text-gray-400 mb-2">Email: viethoaiphotographer@example.com</p>
+                <p class="text-gray-400 mb-2">Hotline: 0397478961</p>
+                <p class="text-gray-400">Địa chỉ: Điền Quang, Thanh Hóa</p>
+            </div>
+
+            <!-- Cột 2: Điều hướng nhanh -->
+            <div>
+                <h4 class="text-2xl font-bold text-accent-gold mb-4">Điều Hướng</h4>
+                <ul class="space-y-2 text-gray-400">
+                    <li><a href="#services" class="hover:text-white transition duration-300">Dịch Vụ</a></li>
+                    <li><a href="#portfolio" class="hover:text-white transition duration-300">Portfolio</a></li>
+                    <li><a href="#booking" class="hover:text-white transition duration-300">Đặt Lịch</a></li>
+                    <li><a href="#" class="hover:text-white transition duration-300">Tuyển Dụng</a></li>
+                </ul>
+            </div>
+
+            <!-- Cột 3: Kết nối Mạng xã hội -->
+            <div>
+                <h4 class="text-2xl font-bold text-accent-gold mb-4">Mạng Xã Hội</h4>
+                <div class="flex justify-center md:justify-start space-x-4 text-gray-400 text-3xl">
+                    <!-- Icon Facebook (Sử dụng SVG Placeholder) -->
+                    <a href="#" class="hover:text-white transition duration-300" aria-label="Facebook">
+                        <svg class="w-8 h-8" fill="currentColor" viewBox="0 0 24 24"><path d="M14 11h2v-3c0-.552-.448-1-1-1h-2v-.5c0-.276.224-.5.5-.5h1.5c.276 0 .5-.224.5-.5V5.5c0-.276-.224-.5-.5-.5h-2c-1.38 0-2.5 1.12-2.5 2.5V11h-2v2h2v7h3v-7z"/></svg>
+                    </a>
+                    <!-- Icon Instagram -->
+                    <a href="#" class="hover:text-white transition duration-300" aria-label="Instagram">
+                        <svg class="w-8 h-8" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.25.148 4.773 1.67 4.92 4.92.058 1.266.07 1.646.07 4.85s-.012 3.584-.07 4.85c-.148 3.25-1.67 4.773-4.92 4.92-.124.058-.45.07-.478.07H7.13c-3.25 0-4.773-1.67-4.92-4.92-.058-1.266-.07-1.646-.07-4.85s.012-3.584.07-4.85c.148-3.25 1.67-4.773 4.92-4.92 1.266-.058 1.646-.07 4.85-.07zm0 2.138c-3.045 0-3.447.01-4.717.067-2.618.12-3.64 1.142-3.76 3.76-.057 1.27-.067 1.672-.067 4.717s.01 3.447.067 4.717c.12 2.618 1.142 3.64 3.76 3.76 1.27.057 1.672.067 4.717.067s3.447-.01 4.717-.067c2.618-.12 3.64-1.142 3.76-3.76.057-1.27.067-1.672.067-4.717s-.01-3.447-.067-4.717c-.12-2.618-1.142-3.64-3.76-3.76-1.27-.057-1.672-.067-4.717-.067zm0 1.616c3.042 0 4.722 1.68 4.722 4.722s-1.68 4.722-4.722 4.722-4.722-1.68-4.722-4.722 1.68-4.722 4.722-4.722zm0 2.138c-1.42 0-2.584 1.164-2.584 2.584s1.164 2.584 2.584 2.584 2.584-1.164 2.584-2.584-1.164-2.584-2.584-2.584zm4.453-4.108c0-.62-.505-1.125-1.125-1.125s-1.125.505-1.125 1.125 0 1.125 1.125 1.125 1.125-.505 1.125-1.125z"/></svg>
+                    </a>
+                </div>
+            </div>
+        </div>
+
+        <div class="mt-12 pt-8 border-t border-gray-800 text-center text-gray-500">
+            <p>&copy; 2025 Việt Hoài Photographer.</p>
+        </div>
+    </footer>
+
+    <!-- JavaScript cho Mobile Menu -->
+    <script>
+        document.getElementById('mobile-menu-button').addEventListener('click', function() {
+            const menu = document.getElementById('mobile-menu');
+            menu.classList.toggle('hidden');
+        });
+    </script>
+</body>
+</html>
